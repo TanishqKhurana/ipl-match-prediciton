@@ -146,6 +146,21 @@ class QueryParser:
         except:
             pass
 
+        # Load current squads for H2H filtering
+        self.current_squads = {}
+        try:
+            squads_path = os.path.join(os.path.dirname(__file__), '..', 'data', 'squads_2026_complete.csv')
+            if os.path.exists(squads_path):
+                sq = pd.read_csv(squads_path)
+                for _, r in sq.iterrows():
+                    team = str(r.get('team', ''))
+                    player = str(r.get('player', ''))
+                    if team not in self.current_squads:
+                        self.current_squads[team] = []
+                    self.current_squads[team].append(player)
+        except:
+            pass
+
     # ── ENTITY EXTRACTION ──
 
     def _extract_players(self, query_lower, tokens):
@@ -229,6 +244,13 @@ class QueryParser:
             if re.search(rf'(?:vs|versus|against)\s+{alias}', query_lower):
                 mods['vs_team'] = team
                 break
+        # Team H2H detection — "MI vs CSK", "Mumbai vs Chennai"
+        h2h_match = re.search(r'(\w+)\s+(?:vs|versus|against|v)\s+(\w+)', query_lower)
+        if h2h_match:
+            t1 = TEAM_ALIASES.get(h2h_match.group(1))
+            t2 = TEAM_ALIASES.get(h2h_match.group(2))
+            if t1 and t2 and t1 != t2:
+                mods['team_h2h'] = [t1, t2]
 
         tm = re.search(r'top\s+(\d+)', query_lower)
         if tm:
@@ -260,6 +282,9 @@ class QueryParser:
     # ── ROUTER ──
 
     def _route(self, players, metric, mods):
+        # Team H2H takes priority when two teams detected and no players
+        if mods.get('team_h2h') and not players:
+            return 'team_h2h'
         if mods.get('scatter'):
             return 'scatter'
         if 'top_n' in mods and not players:
@@ -1062,6 +1087,295 @@ class QueryParser:
         return {'chart_type': 'horizontal_bar', 'title': f"{player} — Top Partnerships (Runs while batting)",
                 'data': results, 'x_key': 'value', 'y_key': 'player',
                 'x_label': 'Runs', 'y_label': 'Partner'}
+    
+    # ── Team Head-to-Head ──
+    def _exec_team_h2h(self, players, metric, mods):
+        teams = mods.get('team_h2h', [])
+        if len(teams) < 2:
+            return self._error("Need two teams for head-to-head")
+
+        team1, team2 = teams[0], teams[1]
+        venue_filter = mods.get('venue')
+        df = self.master
+        has_winner = 'winner' in df.columns
+
+        h2h = df[
+            ((df['batting_team'] == team1) & (df['bowling_team'] == team2)) |
+            ((df['batting_team'] == team2) & (df['bowling_team'] == team1))
+        ]
+        if h2h.empty:
+            return self._error(f"No matches found between {team1} and {team2}")
+
+        # Current squad players
+        sq1 = set(self.current_squads.get(team1, []))
+        sq2 = set(self.current_squads.get(team2, []))
+
+        match_ids = h2h[self.match_col].unique()
+        t1_wins, t2_wins, no_result = 0, 0, 0
+        venue_t1, venue_t2 = 0, 0
+        recent = []
+        last5_t1, last5_t2 = 0, 0
+
+        for mid in match_ids:
+            mdf = h2h[h2h[self.match_col] == mid]
+            season = int(mdf['season'].iloc[0])
+            match_venue = str(mdf['venue'].iloc[0])
+            winner = mdf['winner'].iloc[0] if has_winner and pd.notna(mdf['winner'].iloc[0]) else None
+
+            if winner == team1: t1_wins += 1
+            elif winner == team2: t2_wins += 1
+            else: no_result += 1
+
+            if venue_filter and venue_filter.lower() in match_venue.lower():
+                if winner == team1: venue_t1 += 1
+                elif winner == team2: venue_t2 += 1
+
+            recent.append({'season': season, 'venue': match_venue, 'winner': str(winner) if winner else 'No Result'})
+
+        recent.sort(key=lambda x: x['season'], reverse=True)
+        recent = recent[:8]
+
+        # Last 5 form
+        for m in recent[:5]:
+            if m['winner'] == team1: last5_t1 += 1
+            elif m['winner'] == team2: last5_t2 += 1
+
+        # Top performers — CURRENT squad only, with fallback to all-time
+        def get_top_bat(team, squad_set):
+            bat = h2h[h2h['batting_team'] == team]
+            current = bat[bat['batsman'].isin(squad_set)].groupby('batsman')['batsman_runs'].sum().nlargest(3)
+            if len(current) < 3:
+                alltime = bat.groupby('batsman')['batsman_runs'].sum().nlargest(3)
+                return [{'player': p, 'runs': int(v), 'current': p in squad_set} for p, v in alltime.items()]
+            return [{'player': p, 'runs': int(v), 'current': True} for p, v in current.items()]
+
+        def get_top_bowl(team, squad_set):
+            bowl = h2h[h2h['bowling_team'] == team]
+            current = bowl[bowl['bowler'].isin(squad_set)].groupby('bowler')['is_wicket'].sum().nlargest(3)
+            if len(current) < 3:
+                alltime = bowl.groupby('bowler')['is_wicket'].sum().nlargest(3)
+                return [{'player': p, 'wickets': int(v), 'current': p in squad_set} for p, v in alltime.items()]
+            return [{'player': p, 'wickets': int(v), 'current': True} for p, v in current.items()]
+
+        top_bat1 = get_top_bat(team1, sq1)
+        top_bat2 = get_top_bat(team2, sq2)
+        top_bowl1 = get_top_bowl(team1, sq1)
+        top_bowl2 = get_top_bowl(team2, sq2)
+
+        # Key player matchups — top batter from team1 vs top bowler from team2
+        matchups = []
+        for bat_list, bowl_list, bat_team, bowl_team in [
+            (top_bat1, top_bowl2, team1, team2),
+            (top_bat2, top_bowl1, team2, team1),
+        ]:
+            for bat in bat_list[:2]:
+                for bowl in bowl_list[:2]:
+                    if not bat.get('current') or not bowl.get('current'):
+                        continue
+                    mdf = h2h[(h2h['batsman'] == bat['player']) & (h2h['bowler'] == bowl['player'])]
+                    if len(mdf) >= 6:
+                        runs = int(mdf['batsman_runs'].sum())
+                        balls = len(mdf)
+                        wkts = int(mdf['is_wicket'].sum())
+                        sr = round(runs / max(balls, 1) * 100, 1)
+                        matchups.append({
+                            'batter': bat['player'],
+                            'bowler': bowl['player'],
+                            'batTeam': bat_team,
+                            'bowlTeam': bowl_team,
+                            'balls': balls,
+                            'runs': runs,
+                            'wickets': wkts,
+                            'sr': sr,
+                        })
+
+        matchups.sort(key=lambda x: x['balls'], reverse=True)
+        matchups = matchups[:4]
+
+        # Insights
+        insights = []
+        total = t1_wins + t2_wins + no_result
+        if t1_wins > t2_wins:
+            insights.append(f"{team1} lead the head-to-head {t1_wins}-{t2_wins} in {total} matches")
+        elif t2_wins > t1_wins:
+            insights.append(f"{team2} lead the head-to-head {t2_wins}-{t1_wins} in {total} matches")
+        else:
+            insights.append(f"Evenly matched — {t1_wins}-{t2_wins} in {total} matches")
+
+        if last5_t1 > last5_t2:
+            insights.append(f"Recent form favours {team1} ({last5_t1}-{last5_t2} in last 5)")
+        elif last5_t2 > last5_t1:
+            insights.append(f"Recent form favours {team2} ({last5_t2}-{last5_t1} in last 5)")
+
+        if venue_filter:
+            if venue_t1 > venue_t2:
+                insights.append(f"{team1} dominate at {venue_filter} ({venue_t1}-{venue_t2})")
+            elif venue_t2 > venue_t1:
+                insights.append(f"{team2} dominate at {venue_filter} ({venue_t2}-{venue_t1})")
+
+        for mu in matchups[:2]:
+            if mu['sr'] > 140:
+                insights.append(f"Watch: {mu['batter']} attacks {mu['bowler']} at SR {mu['sr']} ({mu['balls']} balls)")
+            elif mu['wickets'] >= 2:
+                insights.append(f"Danger: {mu['bowler']} has dismissed {mu['batter']} {mu['wickets']} times")
+        
+        # Key player matchups — current squad batter vs bowler
+        sq1 = set(self.current_squads.get(team1, []))
+        sq2 = set(self.current_squads.get(team2, []))
+        matchups = []
+        
+        for bat_team, bowl_team, bat_squad, bowl_squad in [
+            (team1, team2, sq1, sq2),
+            (team2, team1, sq2, sq1),
+        ]:
+            bat_h2h = h2h[h2h['batting_team'] == bat_team]
+            top_batters = bat_h2h[bat_h2h['batsman'].isin(bat_squad)].groupby('batsman')['batsman_runs'].sum().nlargest(3).index
+            top_bowlers = h2h[h2h['bowling_team'] == bowl_team]
+            top_bowlers = top_bowlers[top_bowlers['bowler'].isin(bowl_squad)].groupby('bowler')['is_wicket'].sum().nlargest(3).index
+            
+            for bat in top_batters:
+                for bowl in top_bowlers:
+                    mdf = h2h[(h2h['batsman'] == bat) & (h2h['bowler'] == bowl)]
+                    if len(mdf) >= 6:
+                        runs = int(mdf['batsman_runs'].sum())
+                        balls = len(mdf)
+                        wkts = int(mdf['is_wicket'].sum())
+                        sr = round(runs / max(balls, 1) * 100, 1)
+                        verdict = 'Batter dominates' if sr > 140 and wkts < 2 else 'Bowler dominates' if wkts >= 2 and sr < 120 else 'Even contest'
+                        matchups.append({
+                            'batter': bat, 'bowler': bowl,
+                            'batTeam': bat_team, 'bowlTeam': bowl_team,
+                            'balls': balls, 'runs': runs, 'wickets': wkts, 'sr': sr,
+                            'verdict': verdict,
+                        })
+        
+        matchups.sort(key=lambda x: x['balls'], reverse=True)
+        matchups = matchups[:6]
+
+        # Players to watch — current squad star players with form + career data
+        def get_stars(team, squad_set):
+            stars = []
+            bat_data = h2h[h2h['batting_team'] == team]
+            bowl_data = h2h[h2h['bowling_team'] == team]
+            for p in squad_set:
+                pb = bat_data[bat_data['batsman'] == p]
+                pw = bowl_data[bowl_data['bowler'] == p]
+                runs = int(pb['batsman_runs'].sum()) if len(pb) > 0 else 0
+                wkts = int(pw['is_wicket'].sum()) if len(pw) > 0 else 0
+                balls_bat = len(pb)
+                sr = round(runs / max(balls_bat, 1) * 100, 1) if balls_bat > 10 else 0
+                # Overall career form
+                career_bat = self.master[self.master['batsman'] == p]
+                career_runs = int(career_bat['batsman_runs'].sum()) if len(career_bat) > 0 else 0
+                career_wkts = int(self.master[self.master['bowler'] == p]['is_wicket'].sum())
+                if runs > 50 or wkts > 3 or career_runs > 500 or career_wkts > 30:
+                    role = 'Batter' if career_runs > career_wkts * 30 else 'Bowler' if career_wkts > 20 else 'All-rounder'
+                    threat = ''
+                    counter = ''
+                    if role == 'Batter':
+                        if sr > 145: threat = 'Explosive striker — can change games in one over'
+                        elif runs > 200: threat = 'Consistent scorer in this rivalry'
+                        else: threat = 'Key batting asset'
+                        # Counter suggestion
+                        style = self.batter_hand.get(p, 'R')
+                        if style == 'L':
+                            counter = 'Use right-arm off-spinners and bowl outside off stump'
+                        else:
+                            counter = 'Target with leg-spin and short-pitched bowling'
+                    elif role == 'Bowler':
+                        bowl_balls = len(pw)
+                        eco = round(pw['total_runs'].sum() / max(bowl_balls / 6, 0.1), 2) if bowl_balls > 0 else 0
+                        if eco < 7.5: threat = f'Restrictive — economy of {eco} in this matchup'
+                        elif wkts > 5: threat = f'{wkts} wickets in the rivalry — proven wicket-taker'
+                        else: threat = 'Key bowling option'
+                        bs = self.bowler_style.get(p, '')
+                        if any(x in str(bs).upper() for x in ['SLA', 'OB', 'LB']):
+                            counter = 'Attack early in spell, use sweep and reverse sweep'
+                        else:
+                            counter = 'Stay leg-side heavy, target length balls, rotate strike'
+                    else:
+                        threat = 'Dual threat — contributes with bat and ball'
+                        counter = 'Restrict early to limit confidence with both bat and ball'
+                    
+                    stars.append({
+                        'player': p, 'role': role,
+                        'h2hRuns': runs, 'h2hWkts': wkts, 'h2hSR': sr if sr > 0 else None,
+                        'careerRuns': career_runs, 'careerWkts': career_wkts,
+                        'threat': threat, 'counter': counter,
+                    })
+            stars.sort(key=lambda x: x['h2hRuns'] + x['h2hWkts'] * 30, reverse=True)
+            return stars[:4]
+
+        stars1 = get_stars(team1, sq1)
+        stars2 = get_stars(team2, sq2)
+
+        # Tactical insights
+        insights = []
+        total = t1_wins + t2_wins + no_result
+        if t1_wins > t2_wins:
+            insights.append(f"{team1} lead the all-time H2H {t1_wins}-{t2_wins} across {total} matches")
+        elif t2_wins > t1_wins:
+            insights.append(f"{team2} lead the all-time H2H {t2_wins}-{t1_wins} across {total} matches")
+        else:
+            insights.append(f"Evenly matched rivalry — {t1_wins} wins each in {total} matches")
+
+        last5_t1 = sum(1 for m in recent[:5] if m['winner'] == team1)
+        last5_t2 = sum(1 for m in recent[:5] if m['winner'] == team2)
+        if last5_t1 > last5_t2:
+            insights.append(f"Momentum with {team1} — won {last5_t1} of last 5 encounters")
+        elif last5_t2 > last5_t1:
+            insights.append(f"Momentum with {team2} — won {last5_t2} of last 5 encounters")
+
+        if venue_filter:
+            if venue_t1 > venue_t2:
+                insights.append(f"Venue advantage: {team1} dominate at {venue_filter} ({venue_t1}-{venue_t2})")
+            elif venue_t2 > venue_t1:
+                insights.append(f"Venue advantage: {team2} dominate at {venue_filter} ({venue_t2}-{venue_t1})")
+
+        for mu in matchups[:2]:
+            if mu['sr'] > 150:
+                insights.append(f"Matchup alert: {mu['batter']} smashes {mu['bowler']} at SR {mu['sr']}")
+            elif mu['wickets'] >= 3:
+                insights.append(f"Danger man: {mu['bowler']} has dismissed {mu['batter']} {mu['wickets']} times")
+        
+        # Season breakdown
+        season_data = []
+        for s in sorted(h2h['season'].unique()):
+            s_matches = h2h[h2h['season'] == s]
+            s_mids = s_matches[self.match_col].unique()
+            sw1, sw2 = 0, 0
+            for mid in s_mids:
+                mdf = s_matches[s_matches[self.match_col] == mid]
+                if has_winner:
+                    w = mdf['winner'].iloc[0] if pd.notna(mdf['winner'].iloc[0]) else None
+                    if w == team1: sw1 += 1
+                    elif w == team2: sw2 += 1
+            season_data.append({'season': int(s), 'team1_wins': sw1, 'team2_wins': sw2})
+
+        title = f"{team1} vs {team2} — Head to Head"
+        if venue_filter: title += f" at {venue_filter}"
+
+        return {
+            'chart_type': 'team_h2h',
+            'title': title,
+            'data': {
+                'team1': team1, 'team2': team2,
+                'totalMatches': t1_wins + t2_wins + no_result,
+                'team1Wins': t1_wins, 'team2Wins': t2_wins, 'noResult': no_result,
+                'venue': venue_filter, 'venueTeam1': venue_t1, 'venueTeam2': venue_t2,
+                'topBat1': top_bat1, 'topBat2': top_bat2,
+                'topBowl1': top_bowl1, 'topBowl2': top_bowl2,
+                'matchups': matchups,
+                'insights': insights,
+                'recentMatches': recent,
+                'seasonData': season_data,
+                'matchups': matchups,
+                'stars1': stars1,
+                'stars2': stars2,
+                'insights': insights,
+            },
+            'x_key': '', 'y_key': '', 'x_label': '', 'y_label': '',
+        }
 
     # ── MAIN PARSE ──
 
@@ -1093,6 +1407,7 @@ class QueryParser:
             'vs_bowl_type': self._exec_vs_bowl_type,
             'vs_bat_hand': self._exec_vs_bat_hand,
             'matchup': self._exec_matchup,
+            'team_h2h': self._exec_team_h2h,
         }
 
         fn = executors.get(template)
@@ -1126,4 +1441,7 @@ SUGGESTED_QUERIES = [
     "top 5 sixes in 2025",
     "Dhoni runs trend",
     "Jadeja partnerships",
+    "MI vs CSK",
+    "RCB vs MI at Wankhede",
+    "KKR vs RR",
 ]

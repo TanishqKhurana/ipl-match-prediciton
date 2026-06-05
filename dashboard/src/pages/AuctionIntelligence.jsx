@@ -208,7 +208,7 @@ export default function AuctionIntelligence() {
         {tab === 'squad' && (
           <div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button className="ai-btn-primary" onClick={applyAI}>Apply AI Suggestions</button>
+              <button className="ai-btn-primary" onClick={applyAI}>Apply GGPT Suggestions</button>
               <button className="ai-btn-secondary" onClick={resetAll}>Reset All</button>
               <div style={{ marginLeft: 'auto', display: 'flex', gap: 12, fontSize: 12 }}>
                 {STATUS_OPTIONS.map(s => {
@@ -254,7 +254,7 @@ export default function AuctionIntelligence() {
                         {/* Player info */}
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <a href={`/?player=${encodeURIComponent(player.player)}`}
+                            <a href={`/players?player=${encodeURIComponent(player.player)}`}
                               style={{ color: 'var(--text-primary)', fontWeight: 600, fontSize: 14, textDecoration: 'none', fontFamily: 'var(--font-display)', transition: 'color 0.15s' }}
                               onMouseEnter={e => e.target.style.color = '#60a5fa'}
                               onMouseLeave={e => e.target.style.color = 'var(--text-primary)'}
@@ -265,7 +265,7 @@ export default function AuctionIntelligence() {
                             <span style={{ fontSize: 10, color: 'var(--text-secondary)', padding: '2px 6px', background: 'var(--bg-secondary)', borderRadius: 3 }}>{player.role}</span>
                             {rec && (
                               <span style={{ fontSize: 9, color: rec.color, fontWeight: 600, opacity: 0.7, fontFamily: 'var(--font-mono)' }}>
-                                AI: {player.recommendation}
+                                GG: {player.recommendation}
                               </span>
                             )}
                           </div>
@@ -334,7 +334,7 @@ export default function AuctionIntelligence() {
                                 padding: '8px 12px', background: 'rgba(96,165,250,0.06)', borderRadius: 6, fontSize: 12,
                               }}>
                                 <span style={{ color: '#34d399', fontWeight: 700, width: 20, fontFamily: 'var(--font-display)' }}>#{i + 1}</span>
-                                <a href={`/?player=${encodeURIComponent(r.player)}`}
+                                <a href={`/players?player=${encodeURIComponent(r.player)}`}
                                   style={{ color: 'var(--text-primary)', fontWeight: 600, flex: 1, textDecoration: 'none', borderBottom: '1px dashed var(--border-light)', transition: 'color 0.15s' }}
                                   onMouseEnter={e => e.target.style.color = '#60a5fa'}
                                   onMouseLeave={e => e.target.style.color = 'var(--text-primary)'}

@@ -9,6 +9,7 @@ from typing import Optional
 from sklearn.metrics.pairwise import cosine_similarity
 import json
 from query_parser import QueryParser, SUGGESTED_QUERIES
+from typing import Optional
 #uvicorn main:app --reload --port 8000
 
 app = FastAPI(title="IPL Intelligence API", version="1.0.0")
@@ -109,7 +110,7 @@ def _match_canonical_venue(venue_short_str):
             if p in v:
                 return cv
     return None
-master['date'] = pd.to_datetime(master['date'])
+master['date'] = pd.to_datetime(master['date'], format='mixed')
 batting_features['date'] = pd.to_datetime(batting_features['date'])
 
 print(f"Data loaded! Players in career info: {len(player_career)}")
@@ -541,6 +542,198 @@ def build_franchise_history(history_val):
 
     return grouped
 
+# ── SCOUTING INTELLIGENCE HELPERS ─────────────────────
+
+def generate_phase_tags(row):
+    """Auto-detect phase specialisms from player DNA stats."""
+    tags = []
+    # Batting phase tags
+    if not row.get('is_bowler', False):
+        pp_sr = row.get('avg_sr_Powerplay', 0) if pd.notna(row.get('avg_sr_Powerplay')) else 0
+        death_sr = row.get('avg_sr_Death', 0) if pd.notna(row.get('avg_sr_Death')) else 0
+        if pp_sr > 150:
+            tags.append(f"PP Enforcer (SR {round(pp_sr)})")
+        if death_sr > 155:
+            tags.append(f"Death Hitter (SR {round(death_sr)})")
+    # Bowling phase tags
+    if row.get('is_bowler', False) or row.get('is_allrounder', False):
+        death_eco = row.get('bowl_economy_de', None)
+        pp_eco = row.get('bowl_economy_po', None)
+        if pd.notna(death_eco) and death_eco < 8.5:
+            tags.append(f"Death Bowler (eco {round(death_eco, 1)})")
+        if pd.notna(pp_eco) and pp_eco < 7.0:
+            tags.append(f"PP Wicket Threat (eco {round(pp_eco, 1)})")
+        dot_pct = row.get('bowl_dot_pct', 0) if pd.notna(row.get('bowl_dot_pct')) else 0
+        if dot_pct > 45:
+            tags.append(f"Dot Machine ({round(dot_pct)}%)")
+    return tags
+
+
+def generate_insights(row):
+    """Auto-generate 2-4 insight bullets from player data."""
+    insights = []
+    score = row.get('scouting_score', 0) if pd.notna(row.get('scouting_score')) else 0
+    status = str(row.get('status', ''))
+    price = row.get('price_cr', None)
+    avg = row.get('career_avg', 0) if pd.notna(row.get('career_avg')) else 0
+    sr = row.get('career_sr', 0) if pd.notna(row.get('career_sr')) else 0
+    matches = row.get('matches_played', 0) if pd.notna(row.get('matches_played')) else 0
+    form = row.get('form_rating', 0) if pd.notna(row.get('form_rating')) else 0
+    pressure = row.get('pressure_rating', 0) if pd.notna(row.get('pressure_rating')) else 0
+    impact = row.get('impact_rating', 0) if pd.notna(row.get('impact_rating')) else 0
+    bowl_eco = row.get('bowl_economy', None)
+    bowl_wkts = row.get('bowl_wickets', 0) if pd.notna(row.get('bowl_wickets')) else 0
+    league = str(row.get('source_league', '')) if pd.notna(row.get('source_league')) else ''
+
+    # Hidden gem insight
+    if status == 'Unsold' and score > 45:
+        insights.append(f"Currently unsold despite a scouting score of {round(score)} — potential bargain pickup")
+    elif pd.notna(price) and price < 1.5 and score > 50:
+        insights.append(f"Priced at just ₹{price}Cr with a scout score of {round(score)} — high value")
+
+    # Batting insights
+    if sr > 145 and avg > 22:
+        insights.append(f"Elite T20 profile — averages {round(avg)} at a strike rate of {round(sr)}")
+    elif sr > 140:
+        insights.append(f"Aggressive intent with SR of {round(sr)} across {int(matches)} matches")
+    elif avg > 30:
+        insights.append(f"Reliable anchor — career average of {round(avg)} across {int(matches)} matches")
+
+    # Bowling insights
+    if pd.notna(bowl_eco) and bowl_eco < 7.5 and bowl_wkts > 20:
+        insights.append(f"Economical wicket-taker — {int(bowl_wkts)} wickets at {round(bowl_eco, 1)} economy")
+    elif pd.notna(bowl_eco) and bowl_eco < 8.0:
+        insights.append(f"Restrictive bowler with economy of {round(bowl_eco, 1)}")
+
+    # Form & pressure
+    if form > 70:
+        insights.append(f"In outstanding recent form (form rating: {round(form)})")
+    if pressure > 65:
+        insights.append(f"Thrives under pressure — pressure rating of {round(pressure)}")
+    if impact > 70:
+        insights.append(f"High-impact performer — match-winning ability rated {round(impact)}")
+
+    # League context
+    if league and league != 'IPL' and league != 'Unknown':
+        insights.append(f"Proven in {league} — stats adjusted to IPL difficulty")
+
+    return insights[:4]  # Cap at 4 insights
+
+
+def compute_fit_score(row, team_abbr):
+    """Score how well a player fills a team's gaps (0-100)."""
+    team_name = SCOUT_TEAM_FULL.get(team_abbr)
+    if not team_name or team_name not in squad_analysis_data:
+        return None
+
+    analysis = squad_analysis_data[team_name]
+    gaps = analysis.get('gaps', [])
+    priority_buys = analysis.get('priority_buys', [])
+    bowling_variety = analysis.get('bowling_variety', {})
+    gaps_text = ' '.join(gaps).lower()
+
+    fit = 50  # baseline
+
+    player_type = str(row.get('player_type', '')) if pd.notna(row.get('player_type')) else ''
+    playstyle = str(row.get('playstyle', '')) if pd.notna(row.get('playstyle')) else ''
+    bowl_cat = str(row.get('bowling_category', '')) if pd.notna(row.get('bowling_category')) else ''
+    bowl_spec = str(row.get('bowling_specialty', '')) if pd.notna(row.get('bowling_specialty')) else ''
+
+    # Check priority buys match
+    for pb in priority_buys:
+        role_needed = pb.get('role', '') if isinstance(pb, dict) else str(pb)
+        if player_type and player_type.lower() in role_needed.lower():
+            fit += 20
+            break
+        if 'all-rounder' in role_needed.lower() and row.get('is_allrounder', False):
+            fit += 20
+            break
+
+    # Check gaps text for bowling needs
+    if 'death bowling' in gaps_text or 'death overs' in gaps_text:
+        death_eco = row.get('bowl_economy_de', None)
+        if pd.notna(death_eco) and death_eco < 9:
+            fit += 15
+    if 'spin' in gaps_text or 'spinner' in gaps_text:
+        if 'spin' in bowl_cat.lower() or 'spin' in bowl_spec.lower():
+            fit += 15
+    if 'pace' in gaps_text or 'fast' in gaps_text:
+        if 'fast' in bowl_cat.lower() or 'pace' in bowl_cat.lower():
+            fit += 15
+    if 'left-arm' in gaps_text:
+        hand = str(row.get('batting_hand', ''))
+        if 'L' in hand or 'left' in bowl_spec.lower() or 'sla' in bowl_spec.lower():
+            fit += 10
+    if 'finisher' in gaps_text and playstyle == 'Finisher':
+        fit += 15
+    if 'opener' in gaps_text and 'Opener' in str(row.get('batting_role', '')):
+        fit += 15
+
+    # Check bowling variety gaps
+    if bowl_spec:
+        for btype, count in bowling_variety.items():
+            if count == 0 and btype.lower() in bowl_spec.lower():
+                fit += 15
+                break
+
+    # Team profile playstyle match
+    if team_abbr in TEAM_PROFILES:
+        preferred = TEAM_PROFILES[team_abbr].get('playstyle_boost', [])
+        if playstyle in preferred:
+            fit += 10
+
+    return min(fit, 100)
+
+
+def compute_gem_score(row):
+    """Flag hidden gems — underpriced players with strong metrics."""
+    score = row.get('scouting_score', 0) if pd.notna(row.get('scouting_score')) else 0
+    status = str(row.get('status', ''))
+    price = row.get('price_cr', None)
+    matches = row.get('matches_played', 0) if pd.notna(row.get('matches_played')) else 0
+
+    # Experience factor: full credit at 15+ matches
+    exp_factor = min(matches / 15.0, 1.0) if matches > 0 else 0
+
+    # Value bonus
+    if status == 'Unsold':
+        value_bonus = 0.3
+    elif pd.notna(price) and price < 1.5:
+        value_bonus = 0.2
+    elif pd.notna(price) and price < 3:
+        value_bonus = 0.1
+    else:
+        value_bonus = 0
+
+    gem = score * (1 + value_bonus) * exp_factor
+    return bool(gem > score * 1.15 and matches >= 10 and score > 40)
+
+# ── Name resolver for cross-format lookups ──
+_name_cache = {}
+def resolve_player_name(name):
+    """Resolve full names like 'Virat Kohli' to abbreviated format like 'V Kohli'."""
+    if name in _name_cache:
+        return _name_cache[name]
+    # Check if exact match exists in career data
+    if name in player_career['player'].values:
+        _name_cache[name] = name
+        return name
+    # Try last name + first initial matching
+    parts = str(name).strip().split()
+    if len(parts) >= 2:
+        last = parts[-1]
+        first_init = parts[0][0].upper()
+        for ci_name in player_career['player'].unique():
+            ci_parts = str(ci_name).split()
+            if ci_parts[-1] == last and ci_parts[0][0].upper() == first_init:
+                _name_cache[name] = ci_name
+                return ci_name
+    # Check scouting profiles
+    if name in scouting_profiles['player'].values:
+        _name_cache[name] = name
+        return name
+    _name_cache[name] = name
+    return name
 
 # ── API ENDPOINTS ──────────────────────────────────────
 
@@ -588,6 +781,7 @@ def search_players(query: str):
 
 @app.get("/player/{player_name}")
 def get_player_profile(player_name: str):
+    player_name = resolve_player_name(player_name)
     career_row = player_career[player_career['player'] == player_name]
     if len(career_row) == 0:
         # Fallback: check scouting profiles (cross-league players)
@@ -745,7 +939,7 @@ def debug_history(player_name: str):
         "raw_history": str(row.iloc[0].get('franchise_history', '')),
         "current_franchise": str(row.iloc[0].get('current_franchise', ''))
     }
-def scout_recommend(team=None, playstyle=None, budget_max=None,
+def scout_recommend(team=None, playstyle=None, budget_max=None, budget_min=None,
                     nationality=None, player_type=None, batting_role=None,
                     batting_hand=None, bowling_category=None,
                     bowling_specialty=None, min_matches=5, top_n=15):
@@ -761,7 +955,12 @@ def scout_recommend(team=None, playstyle=None, budget_max=None,
         result = result[result['nationality'] == nationality]
 
     if player_type and player_type != 'All':
-        result = result[result['player_type'] == player_type]
+        if player_type == 'Bowler':
+            result = result[result['player_type'].isin(['Bowler', 'All-Rounder'])]
+        elif player_type == 'Batsman':
+            result = result[result['player_type'].isin(['Batsman', 'All-Rounder', 'Wicket Keeper'])]
+        else:
+            result = result[result['player_type'] == player_type]
 
     if batting_role and batting_role != 'All':
         result = result[result['batting_role'] == batting_role]
@@ -781,6 +980,10 @@ def scout_recommend(team=None, playstyle=None, budget_max=None,
     if budget_max is not None and budget_max > 0:
         result = result[
             (result['price_cr'].isna()) | (result['price_cr'] <= budget_max)
+        ]
+    if budget_min is not None and budget_min > 0:
+        result = result[
+            (result['price_cr'].notna()) & (result['price_cr'] >= budget_min)
         ]
 
     if 'matches_played' in result.columns:
@@ -849,7 +1052,16 @@ def scout_recommend(team=None, playstyle=None, budget_max=None,
             'matchesPlayed': int(row['matches_played']) if pd.notna(row.get('matches_played')) else 0,
             'isBowler': bool(row.get('is_bowler', False)) if pd.notna(row.get('is_bowler')) else False,
             'isAllrounder': bool(row.get('is_allrounder', False)) if pd.notna(row.get('is_allrounder')) else False,
+            'sourceLeague': str(row['source_league']) if pd.notna(row.get('source_league')) else 'IPL',
+            'phaseTags': generate_phase_tags(row),
+            'insights': generate_insights(row),
+            'isHiddenGem': compute_gem_score(row),
         }
+        # Fit score (only if team selected)
+        if team:
+            fit = compute_fit_score(row, team)
+            player['fitScore'] = fit
+        # Bowling stats
         if pd.notna(row.get('bowl_wickets')) and row.get('bowl_wickets', 0) > 0:
             player['bowlWickets'] = int(row['bowl_wickets'])
             player['bowlEconomy'] = round(float(row['bowl_economy']), 1) if pd.notna(row.get('bowl_economy')) else None
@@ -931,15 +1143,15 @@ def scout_find_similar(player_name, top_n=8, status_filter=None,
  
 class ScoutingRequest(BaseModel):
     team: Optional[str] = None
-    playstyle: Optional[str] = None
-    budgetMax: Optional[float] = None
     nationality: Optional[str] = None
     playerType: Optional[str] = None
     battingRole: Optional[str] = None
     battingHand: Optional[str] = None
     bowlingCategory: Optional[str] = None
     bowlingSpecialty: Optional[str] = None
-    topN: Optional[int] = 15
+    budgetMax: Optional[float] = None
+    budgetMin: Optional[float] = None
+    topN: int = 50
  
  
 @app.get("/scouting/playstyles")
@@ -953,8 +1165,9 @@ def get_playstyles():
 def scouting_recommend(req: ScoutingRequest):
     players = scout_recommend(
         team=req.team,
-        playstyle=req.playstyle,
+        playstyle=None,
         budget_max=req.budgetMax,
+        budget_min=req.budgetMin,
         nationality=req.nationality,
         player_type=req.playerType,
         batting_role=req.battingRole,
@@ -1336,7 +1549,102 @@ def get_replacements(player_name: str, team: str = None, top_n: int = 5):
         'bowling_style': bowling_style,
         'replacements': replacements,
     }
+@app.get("/scouting/dossier/{player_name}")
+def scouting_dossier(player_name: str, team: str = None):
+    """Full player dossier for scouting decisions."""
+    match = scouting_profiles[scouting_profiles['player'] == player_name]
+    if match.empty:
+        return {"error": f"Player '{player_name}' not found in scouting database"}
 
+    row = match.iloc[0]
+
+    # Basic profile
+    profile = {
+        'name': str(row['player']),
+        'playerType': str(row['player_type']) if pd.notna(row.get('player_type')) else '',
+        'playstyle': str(row['playstyle']) if pd.notna(row.get('playstyle')) else 'Utility',
+        'nationality': str(row['nationality']) if pd.notna(row.get('nationality')) else 'Overseas',
+        'battingHand': str(row['batting_hand']) if pd.notna(row.get('batting_hand')) else '',
+        'battingRole': str(row['batting_role']) if pd.notna(row.get('batting_role')) else '',
+        'bowlingCategory': str(row['bowling_category']) if pd.notna(row.get('bowling_category')) else '',
+        'bowlingSpecialty': str(row['bowling_specialty']) if pd.notna(row.get('bowling_specialty')) else '',
+        'status': str(row['status']) if pd.notna(row.get('status')) else '',
+        'price': round(float(row['price_cr']), 2) if pd.notna(row.get('price_cr')) else None,
+        'franchise': str(row['current_franchise']) if pd.notna(row.get('current_franchise')) else '',
+        'matchesPlayed': int(row['matches_played']) if pd.notna(row.get('matches_played')) else 0,
+        'sourceLeague': str(row['source_league']) if pd.notna(row.get('source_league')) else 'IPL',
+        'isHiddenGem': compute_gem_score(row),
+    }
+
+    # Career stats
+    stats = {
+        'careerAvg': round(float(row['career_avg']), 1) if pd.notna(row.get('career_avg')) else 0,
+        'careerSR': round(float(row['career_sr']), 1) if pd.notna(row.get('career_sr')) else 0,
+        'peakScore': int(row['peak_score']) if pd.notna(row.get('peak_score')) else 0,
+        'boundaryRate': round(float(row['boundary_rate']), 3) if pd.notna(row.get('boundary_rate')) else 0,
+    }
+    if pd.notna(row.get('bowl_wickets')) and row.get('bowl_wickets', 0) > 0:
+        stats['bowlWickets'] = int(row['bowl_wickets'])
+        stats['bowlEconomy'] = round(float(row['bowl_economy']), 1) if pd.notna(row.get('bowl_economy')) else 0
+        stats['bowlAvg'] = round(float(row['bowl_avg']), 1) if pd.notna(row.get('bowl_avg')) else 0
+        stats['bowlDotPct'] = round(float(row['bowl_dot_pct']), 1) if pd.notna(row.get('bowl_dot_pct')) else 0
+        stats['bowlBestFigures'] = round(float(row['bowl_best_figures']), 0) if pd.notna(row.get('bowl_best_figures')) else 0
+
+    # Phase breakdown
+    is_bowler = bool(row.get('is_bowler', False)) if pd.notna(row.get('is_bowler')) else False
+    phases = []
+    if is_bowler:
+        for phase, tag in [('Powerplay', 'po'), ('Middle', 'mi'), ('Death', 'de')]:
+            eco = round(float(row[f'bowl_economy_{tag}']), 2) if pd.notna(row.get(f'bowl_economy_{tag}')) else None
+            phases.append({'phase': phase, 'economy': eco})
+    else:
+        for phase in ['Powerplay', 'Middle', 'Death']:
+            sr_val = round(float(row[f'avg_sr_{phase}']), 1) if pd.notna(row.get(f'avg_sr_{phase}')) else None
+            runs_val = round(float(row[f'avg_runs_{phase}']), 1) if pd.notna(row.get(f'avg_runs_{phase}')) else None
+            phases.append({'phase': phase, 'sr': sr_val, 'avgRuns': runs_val})
+
+    raw_consistency = float(row['consistency']) if pd.notna(row.get('consistency')) else 25.0
+    # Fixed scale: std_dev of 0 = perfect consistency (100), std_dev of 50+ = volatile (0)
+    consistency_score = max(0, min(100, round((50.0 - raw_consistency) / 50.0 * 100)))
+
+    radar = [
+        {'axis': 'Scoring', 'value': round(float(row['performance_rating']), 1) if pd.notna(row.get('performance_rating')) else 0},
+        {'axis': 'Form', 'value': round(float(row['form_rating']), 1) if pd.notna(row.get('form_rating')) else 0},
+        {'axis': 'Consistency', 'value': consistency_score},
+        {'axis': 'Impact', 'value': round(float(row['impact_rating']), 1) if pd.notna(row.get('impact_rating')) else 0},
+        {'axis': 'Pressure', 'value': round(float(row['pressure_rating']), 1) if pd.notna(row.get('pressure_rating')) else 0},
+        {'axis': 'Value', 'value': round(float(row['value_score']), 1) if pd.notna(row.get('value_score')) else 0},
+    ]
+    # Insights & tags
+    insights = generate_insights(row)
+    phase_tags = generate_phase_tags(row)
+
+    # Team fit
+    fit_data = None
+    if team:
+        fit_score = compute_fit_score(row, team)
+        team_name = SCOUT_TEAM_FULL.get(team, team)
+        team_gaps = squad_analysis_data.get(team_name, {}).get('gaps', [])
+        fit_data = {
+            'fitScore': fit_score,
+            'teamName': team_name,
+            'teamGaps': team_gaps[:5],
+        }
+
+    # Similar players
+    similar = scout_find_similar(player_name, top_n=5, status_filter='Available')
+    similar_players = similar['similar'] if similar else []
+
+    return {
+        'profile': profile,
+        'stats': stats,
+        'phases': phases,
+        'radar': radar,
+        'insights': insights,
+        'phaseTags': phase_tags,
+        'teamFit': fit_data,
+        'similarPlayers': similar_players,
+    }
 @app.get("/query")
 def handle_query(prompt: str):
     """NLP query-to-chart endpoint."""
@@ -1347,3 +1655,4 @@ def handle_query(prompt: str):
 def get_suggestions():
     """Return suggested example queries."""
     return {"suggestions": SUGGESTED_QUERIES}
+

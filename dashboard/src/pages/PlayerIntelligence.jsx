@@ -551,6 +551,204 @@ function QueryChart({ result, onPlayerClick }) {
           </div>
         )
       })()}
+
+      {/* Team H2H Card */}
+      {chart_type === 'team_h2h' && (function() {
+        var d = data
+        var t1 = d.team1 || 'Team 1'
+        var t2 = d.team2 || 'Team 2'
+        var t1Color = TEAM_COLORS[d.team1] || '#f59e0b'
+        var t2Color = TEAM_COLORS[d.team2] || '#6366f1'
+        var t1Pct = d.totalMatches > 0 ? Math.round(d.team1Wins / d.totalMatches * 100) : 0
+        var t2Pct = d.totalMatches > 0 ? Math.round(d.team2Wins / d.totalMatches * 100) : 0
+        return (
+          <div>
+            {/* Win record */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 24, marginBottom: 24 }}>
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: 42, fontWeight: 700, color: t1Color, fontFamily: 'Rajdhani, sans-serif', lineHeight: 1 }}>{d.team1Wins}</div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', letterSpacing: 1, marginTop: 4 }}>WINS</div>
+              </div>
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: 14, color: 'var(--text-muted)', fontWeight: 600 }}>{d.totalMatches} matches</div>
+                <div style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', width: 200, margin: '8px 0' }}>
+                  <div style={{ width: t1Pct + '%', background: t1Color }} />
+                  <div style={{ width: (100 - t1Pct - t2Pct) + '%', background: 'var(--border)' }} />
+                  <div style={{ width: t2Pct + '%', background: t2Color }} />
+                </div>
+                {d.noResult > 0 && <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{d.noResult} no result</div>}
+              </div>
+              <div style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: 42, fontWeight: 700, color: t2Color, fontFamily: 'Rajdhani, sans-serif', lineHeight: 1 }}>{d.team2Wins}</div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', letterSpacing: 1, marginTop: 4 }}>WINS</div>
+              </div>
+            </div>
+
+            {/* Venue record */}
+            {d.venue && (
+              <div style={{ textAlign: 'center', padding: '12px 16px', background: 'rgba(245,158,11,0.06)', borderRadius: 8, marginBottom: 20, fontSize: 13, color: 'var(--text-secondary)' }}>
+                At <span style={{ color: 'var(--accent-gold)', fontWeight: 600 }}>{d.venue}</span>: {t1} {d.venueTeam1} — {d.venueTeam2} {t2}
+              </div>
+            )}
+
+            {/* Top performers */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
+              <div>
+                <div style={{ fontSize: 10, color: t1Color, letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 8 }}>{t1} — TOP BATTERS</div>
+                {d.topBat1 && d.topBat1.map(function(p, i) {
+                  return <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12 }}>
+                    <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{p.player}</span>
+                    <span style={{ color: t1Color, fontWeight: 700, fontFamily: 'Rajdhani, sans-serif' }}>{p.runs} runs</span>
+                  </div>
+                })}
+              </div>
+              <div>
+                <div style={{ fontSize: 10, color: t2Color, letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 8 }}>{t2} — TOP BATTERS</div>
+                {d.topBat2 && d.topBat2.map(function(p, i) {
+                  return <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12 }}>
+                    <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{p.player}</span>
+                    <span style={{ color: t2Color, fontWeight: 700, fontFamily: 'Rajdhani, sans-serif' }}>{p.runs} runs</span>
+                  </div>
+                })}
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
+              <div>
+                <div style={{ fontSize: 10, color: t1Color, letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 8 }}>{t1} — TOP BOWLERS</div>
+                {d.topBowl1 && d.topBowl1.map(function(p, i) {
+                  return <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12 }}>
+                    <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{p.player}</span>
+                    <span style={{ color: t1Color, fontWeight: 700, fontFamily: 'Rajdhani, sans-serif' }}>{p.wickets} wkts</span>
+                  </div>
+                })}
+              </div>
+              <div>
+                <div style={{ fontSize: 10, color: t2Color, letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 8 }}>{t2} — TOP BOWLERS</div>
+                {d.topBowl2 && d.topBowl2.map(function(p, i) {
+                  return <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', fontSize: 12 }}>
+                    <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{p.player}</span>
+                    <span style={{ color: t2Color, fontWeight: 700, fontFamily: 'Rajdhani, sans-serif' }}>{p.wickets} wkts</span>
+                  </div>
+                })}
+              </div>
+            </div>
+
+            
+
+            {/* Key Matchups */}
+            {d.matchups && d.matchups.length > 0 && (
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 8 }}>KEY PLAYER MATCHUPS</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  {d.matchups.map(function(mu, i) {
+                    var batColor = mu.batTeam === d.team1 ? t1Color : t2Color
+                    var bowlColor = mu.bowlTeam === d.team1 ? t1Color : t2Color
+                    var verdictColor = mu.verdict === 'Batter dominates' ? batColor : mu.verdict === 'Bowler dominates' ? bowlColor : 'var(--text-muted)'
+                    return (
+                      <div key={i} style={{ padding: '12px 14px', background: 'var(--bg-secondary)', borderRadius: 8, fontSize: 12 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                          <span style={{ color: batColor, fontWeight: 600 }}>{mu.batter}</span>
+                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>vs</span>
+                          <span style={{ color: bowlColor, fontWeight: 600 }}>{mu.bowler}</span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 10, color: 'var(--text-muted)', fontSize: 11, marginBottom: 4 }}>
+                          <span>{mu.balls} balls</span><span>{mu.runs} runs</span><span>SR {mu.sr}</span><span>{mu.wickets} wkts</span>
+                        </div>
+                        <div style={{ fontSize: 10, color: verdictColor, fontWeight: 600 }}>{mu.verdict}</div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Players to Watch */}
+            {((d.stars1 && d.stars1.length > 0) || (d.stars2 && d.stars2.length > 0)) && (
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 12 }}>PLAYERS TO WATCH & HOW TO COUNTER</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                  {[{team: d.team1, stars: d.stars1 || [], color: t1Color}, {team: d.team2, stars: d.stars2 || [], color: t2Color}].map(function(side) {
+                    return (
+                      <div key={side.team}>
+                        <div style={{ fontSize: 10, color: side.color, letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 8 }}>{side.team}</div>
+                        {side.stars.map(function(s, i) {
+                          return (
+                            <div key={i} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: 8, marginBottom: 6, borderLeft: '3px solid ' + side.color }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{s.player}</span>
+                                <span style={{ fontSize: 10, color: side.color, fontWeight: 600 }}>{s.role}</span>
+                              </div>
+                              <div style={{ fontSize: 11, color: 'var(--accent-gold)', marginBottom: 4 }}>{s.threat}</div>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted)', fontStyle: 'italic' }}>Counter: {s.counter}</div>
+                              <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
+                                H2H: {s.h2hRuns > 0 ? s.h2hRuns + ' runs' : ''}{s.h2hRuns > 0 && s.h2hWkts > 0 ? ' · ' : ''}{s.h2hWkts > 0 ? s.h2hWkts + ' wkts' : ''}
+                                {s.h2hSR ? ' · SR ' + s.h2hSR : ''}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Insights */}
+            {d.insights && d.insights.length > 0 && (
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 8 }}>TACTICAL INSIGHTS</div>
+                {d.insights.map(function(ins, i) {
+                  return (
+                    <div key={i} style={{ padding: '8px 12px', marginBottom: 4, background: i === 0 ? 'rgba(245,158,11,0.06)' : 'rgba(255,255,255,0.02)', borderRadius: 6, fontSize: 12, color: i === 0 ? 'var(--accent-gold)' : 'var(--text-secondary)', borderLeft: '3px solid ' + (i === 0 ? 'var(--accent-gold)' : 'var(--border)') }}>
+                      {ins}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+
+            {/* Recent matches */}
+            {d.recentMatches && d.recentMatches.length > 0 && (
+              <div>
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 8 }}>RECENT ENCOUNTERS</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {d.recentMatches.map(function(m, i) {
+                    var winColor = m.winner === t1 ? t1Color : m.winner === t2 ? t2Color : 'var(--text-muted)'
+                    return (
+                      <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: 6, fontSize: 12, borderLeft: '3px solid ' + winColor }}>
+                        <span style={{ color: 'var(--text-secondary)' }}>{m.season} · {m.venue && m.venue.length > 30 ? m.venue.slice(0, 30) + '...' : m.venue}</span>
+                        <span style={{ color: winColor, fontWeight: 700 }}>{m.winner}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Season breakdown */}
+            {d.seasonData && d.seasonData.length > 1 && (
+              <div style={{ marginTop: 20 }}>
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: 1.5, fontFamily: 'DM Mono, monospace', marginBottom: 8 }}>SEASON BREAKDOWN</div>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  {d.seasonData.map(function(s, i) {
+                    return (
+                      <div key={i} style={{ padding: '6px 10px', background: 'var(--bg-secondary)', borderRadius: 6, fontSize: 11, textAlign: 'center', minWidth: 60 }}>
+                        <div style={{ color: 'var(--text-muted)', marginBottom: 2 }}>{s.season}</div>
+                        <span style={{ color: t1Color, fontWeight: 700 }}>{s.team1_wins}</span>
+                        <span style={{ color: 'var(--text-muted)' }}> - </span>
+                        <span style={{ color: t2Color, fontWeight: 700 }}>{s.team2_wins}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )
+      })()}
+
     </div>
   )
 }
@@ -647,8 +845,53 @@ function ChatInterface({ onSelectPlayer }) {
         <p>Search any player, explore profiles, or ask analytics questions in natural language</p>
       </div>
 
+      {/* ── Minimal landing ── */}
+      {isEmpty && (
+        <div className="page-enter" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '40vh', textAlign: 'center', padding: '40px 0' }}>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)', letterSpacing: '2px', fontFamily: 'DM Mono, monospace' }}>
+            761 PLAYERS · 278K+ DELIVERIES · 18 SEASONS
+          </div>
+        </div>
+      )}
+
+      {/* ── Results feed (shown when queries exist) ── */}
+      {!isEmpty && (
+        <div className="pi-results-feed">
+          {messages.map(function(msg, i) {
+            if (msg.type === 'query') {
+              return (
+                <div key={i} className="pi-query-bubble">
+                  <div className="pi-query-bubble-inner">{msg.text}</div>
+                </div>
+              )
+            }
+            if (msg.type === 'chart') {
+              return (
+                <div key={i} className="pi-chart-result">
+                  <QueryChart result={msg.data} onPlayerClick={onSelectPlayer} />
+                </div>
+              )
+            }
+            return null
+          })}
+
+          {loading && (
+            <div style={{ padding: '24px 0' }}>
+              <div className="pp-spinner" style={{ margin: '0 auto 16px', width: '32px', height: '32px' }} />
+              <div style={{ textAlign: 'center', fontSize: '13px', color: 'var(--accent-gold)', fontWeight: 600, fontFamily: 'Rajdhani, sans-serif' }}>
+                {query || 'Analyzing player data...'}
+              </div>
+              <div style={{ textAlign: 'center', fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                Abhi batata hu...
+              </div>
+            </div>
+          )}
+
+          <div ref={messagesEndRef} />
+        </div>
+      )}
       {/* Search bar — sticky at top */}
-      <div className="pi-search-wrapper" style={{ position: 'relative' }}>
+      <div className="pi-search-wrapper">
         <div className={'pi-search-bar' + (focused ? ' focused' : '')}>
           <svg className="pi-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
@@ -687,98 +930,8 @@ function ChatInterface({ onSelectPlayer }) {
           </div>
         )}
 
-        <div className="pi-search-hint">
-          Search any player by name · Ask analytics like "Kohli runs per season" · Try "compare" or "top 10"
-        </div>
+
       </div>
-
-      {/* ── Landing content (shown when no queries yet) ── */}
-      {isEmpty && (
-        <div className="pi-landing page-enter">
-
-          {/* Popular Players — cards with photos */}
-          <div>
-            <div className="pi-section-label">Popular Players</div>
-            <div className="pi-player-grid">
-              {SUGGESTED.map(function(p) {
-                return (
-                  <div key={p} className="pi-player-card" onClick={function() { onSelectPlayer(p) }}>
-                    <div className="pi-player-photo">
-                      {PLAYER_PHOTOS[p] ? (
-                        <img src={PLAYER_PHOTOS[p]} alt={p} />
-                      ) : (
-                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" style={{ color: 'var(--text-muted)' }}>
-                          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" />
-                        </svg>
-                      )}
-                    </div>
-                    <div className="pi-player-name">{p}</div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Ask Intel — query suggestions */}
-          <div>
-            <div className="pi-section-label">Ask Intel</div>
-            <div className="pi-query-pills">
-              {QUERY_SUGGESTIONS.slice(0, 8).map(function(q) {
-                return (
-                  <button key={q} className="pi-query-pill" onClick={function() { handleSuggestion(q) }}>
-                    {q}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Stats bar */}
-          <div className="pi-stats-bar">
-            {[['761', 'PLAYERS'], ['278K+', 'DELIVERIES'], ['18', 'SEASONS'], ['2008–2025', 'COVERAGE']].map(function(item) {
-              return (
-                <div key={item[1]} className="pi-stat-item">
-                  <div className="pi-stat-value">{item[0]}</div>
-                  <div className="pi-stat-label">{item[1]}</div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ── Results feed (shown when queries exist) ── */}
-      {!isEmpty && (
-        <div className="pi-results-feed">
-          {messages.map(function(msg, i) {
-            if (msg.type === 'query') {
-              return (
-                <div key={i} className="pi-query-bubble">
-                  <div className="pi-query-bubble-inner">{msg.text}</div>
-                </div>
-              )
-            }
-            if (msg.type === 'chart') {
-              return (
-                <div key={i} className="pi-chart-result">
-                  <QueryChart result={msg.data} onPlayerClick={onSelectPlayer} />
-                </div>
-              )
-            }
-            return null
-          })}
-
-          {loading && (
-            <div className="pi-loading-dots">
-              <div className="pi-loading-dot" />
-              <div className="pi-loading-dot" />
-              <div className="pi-loading-dot" />
-            </div>
-          )}
-
-          <div ref={messagesEndRef} />
-        </div>
-      )}
     </div>
   )
 }
@@ -1182,3 +1335,4 @@ export default function PlayerIntelligence() {
   }
   return <PlayerProfile playerName={selectedPlayer} onBack={function() { setSelectedPlayer(null); window.history.replaceState({}, '', '/') }} />
 }
+
